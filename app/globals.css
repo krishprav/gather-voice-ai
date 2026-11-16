@@ -54,4 +54,5 @@
 .modal form>input{color:#466331}
 .modal form>input::placeholder,.modal-fineprint,.modal form label>span{color:#82996c}
 @media(max-width:500px){.privacy-note{display:none}.call-controls{justify-content:center;min-height:76px}.control-button{width:44px;height:44px}.leave-button,.demo-start{height:44px}.demo-start{padding:0 14px;font-size:11px}.control-center{gap:8px}.controls-divider{margin:0 4px}}
+@media(max-width:760px){.privacy-note,.controls-label{display:none}.call-controls{justify-content:center;min-height:76px}.control-button{width:44px;height:44px}.leave-button,.demo-start{height:44px}.control-center{gap:8px}}
 @media(prefers-reduced-motion:reduce){*,*:before,*:after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
