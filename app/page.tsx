@@ -12,13 +12,14 @@ type Mode = "preview" | "demo" | "connecting" | "live" | "ended";
 type Person = { id: string; name: string; detail: string; color: string; speaking: boolean; muted: boolean };
 type Message = { id: string; name: string; text: string; role: string; time: string };
 const SAMPLES: Person[] = [
-  { id: "maya", name: "Maya Chen", detail: "Sample participant", color: "sage", speaking: false, muted: false },
-  { id: "alex", name: "Alex Rivera", detail: "Sample participant", color: "sand", speaking: false, muted: false },
-  { id: "you", name: "You", detail: "Your seat", color: "lilac", speaking: false, muted: true },
+  { id: "praveen", name: "Praveen", detail: "Sample participant", color: "sage", speaking: false, muted: false },
+  { id: "rohit", name: "Rohit", detail: "Sample participant", color: "sand", speaking: false, muted: false },
+  { id: "saijeet", name: "Saijeet", detail: "Sample participant", color: "lilac", speaking: false, muted: false },
 ];
 const SEED: Message[] = [
-  { id: "seed-1", name: "Maya Chen", role: "user", time: "00:12", text: "What if we made the first five minutes feel a little more personal?" },
-  { id: "seed-2", name: "Alex Rivera", role: "user", time: "00:19", text: "I like that. Maybe we start with a question instead of a feature tour." },
+  { id: "seed-1", name: "Praveen", role: "user", time: "00:12", text: "What if we made the first five minutes feel a little more personal?" },
+  { id: "seed-2", name: "Rohit", role: "user", time: "00:19", text: "I like that. Maybe we start with a question instead of a feature tour." },
+  { id: "seed-3", name: "Saijeet", role: "user", time: "00:22", text: "Could we try it with a small group first?" },
 ];
 const initials = (name: string) => name.split(" ").map(w => w[0]).slice(0, 2).join("").toUpperCase();
 const clock = (s: number) => `${Math.floor(s / 60).toString().padStart(2, "0")}:${(s % 60).toString().padStart(2, "0")}`;
@@ -176,9 +177,9 @@ export default function Home() {
     setPanel("transcript"); setInput(""); setMessages(SEED); setElapsed(24); setAgentState("listening"); setAgentMuted(false);
     mutedRef.current = false; setMicOn(false); setModal(null);
     setNotice("");
-    later(() => setPeople(rows => rows.map(p => ({ ...p, speaking: p.id === "maya" }))), 700);
+    later(() => setPeople(rows => rows.map(p => ({ ...p, speaking: p.id === "praveen" }))), 700);
     later(() => {
-      addMessage("Maya Chen", "Gather, can you help us turn that into a simple experiment?");
+      addMessage("Praveen", "Gather, can you help us turn that into a simple experiment?");
       setPeople(rows => rows.map(p => ({ ...p, speaking: false })));
       demoReply("Try one welcoming question in the first session: ‘What brought you here today?’ Compare it with the feature tour, and see which group reaches their first useful moment sooner.");
     }, 2800);
@@ -339,7 +340,7 @@ export default function Home() {
     setPeople(rows => rows.map(p => ({ ...p, speaking: false })));
     addMessage("You", prompt); setInput("");
     demoReply(/summar|recap|decid|action/i.test(prompt)
-      ? "In this sample discussion, Maya suggested a more personal welcome and Alex proposed starting with a question. The next step is to compare that approach with the existing feature tour. No owner or deadline has been agreed yet."
+      ? "In this sample discussion, Praveen wanted a more personal welcome, Rohit suggested leading with a question, and Saijeet proposed starting with a small group. The next step is to compare that approach with the existing feature tour."
       : "Here’s one possibility for this sample discussion: test a single welcoming question before the feature tour. Keep the experiment small, and agree on what a useful first session looks like before choosing a winner.");
   }
   async function copyInvite() {
@@ -508,7 +509,7 @@ export default function Home() {
                   onScroll={e => { const list = e.currentTarget; followTranscript.current = list.scrollHeight - list.clientHeight - list.scrollTop < 36; }}>
                   {!messages.length && <p className="transcript-empty">The transcript appears here as the room speaks.</p>}
                   {messages.map(m => <article className={`transcript-message ${m.role === "assistant" ? "ai-message" : ""}`} key={m.id}>
-                    <span aria-hidden="true" className={`message-avatar ${m.role === "assistant" ? "ai" : m.name.startsWith("Maya") ? "sage" : "sand"}`}>{m.role === "assistant" ? <GatherMark size={15} /> : initials(m.name)}</span>
+                    <span aria-hidden="true" className={`message-avatar ${m.role === "assistant" ? "ai" : (SAMPLES.find(person => person.name === m.name)?.color ?? "sand")}`}>{m.role === "assistant" ? <GatherMark size={15} /> : initials(m.name)}</span>
                     <div><div className="message-meta"><strong>{m.name}</strong>{m.role === "assistant" && <span className="message-ai-label">AI</span>}<span className="message-time">{m.time}</span></div><p>{m.text}</p></div>
                   </article>)}
                 </div>
