@@ -113,6 +113,7 @@ class GatherRoom:
 
     def participant_joined(self, person: rtc.RemoteParticipant):
         if (self.closed or person.kind != rtc.ParticipantKind.PARTICIPANT_KIND_STANDARD
+                or not person.identity.startswith(("gather-host-", "gather-guest-"))
                 or person.identity in self.listeners or person.identity in self.starting):
             return
         self.starting[person.identity] = self.schedule(self.start_listener(person))
@@ -134,7 +135,7 @@ class GatherRoom:
         @session.on("error")
         def session_error(_event):
             self.schedule(self.emit({"type": "error", "message":
-                "A transcription connection failed. Check the Gemini key and free-tier quota."}))
+                "Live transcription is unavailable for a participant. Room audio and text questions still work."}))
 
         try:
             await session.start(agent=Listener(person, self.floor), room=self.ctx.room,
@@ -168,6 +169,7 @@ class GatherRoom:
         person = packet.participant
         if (self.closed or person is None
                 or person.kind != rtc.ParticipantKind.PARTICIPANT_KIND_STANDARD
+                or not person.identity.startswith(("gather-host-", "gather-guest-"))
                 or packet.topic not in {"gather.ask", "gather.control"}
                 or len(packet.data) > 8_192 or len(self.tasks) >= 32):
             return
@@ -184,7 +186,7 @@ class GatherRoom:
                 self.last_ask[person.identity] = now
                 self.schedule(self.floor.utterance(person.identity, person.name or "Participant",
                                                     text, addressed=True))
-            else:
+            elif person.identity.startswith("gather-host-"):
                 self.schedule(self.floor.control(data.get("action"), data.get("value")))
         except (ValueError, UnicodeError):
             return

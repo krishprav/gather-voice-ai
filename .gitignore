@@ -48,3 +48,6 @@ __pycache__/
 
 # OS metadata
 .DS_Store
+
+# Local LiveKit Cloud deployment selection
+/agent/livekit.toml

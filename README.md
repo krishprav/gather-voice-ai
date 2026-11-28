@@ -1,92 +1,86 @@
 # Gather
 
-A group audio room with an explicitly identified AI participant. Built with a custom interface, LiveKit WebRTC, a Python floor controller, and **Gemini** for transcription, replies, and speech. OpenAI credentials are not used.
+Gather is a group audio room with an AI participant. Say “Hey Gather” or send it a question, and it waits for everyone to finish before answering. If someone starts speaking, Gather gives the floor back.
 
-## Try the interface
+## Try Gather
 
-Node.js 22.13+ is required. Run these commands from this directory:
+[Open the Gather demo](https://gather-voice-lab.tangyagate32.chatgpt.site/), then select **Try demo**. The sample conversation starts on its own. Select **Catch me up** for a scripted recap, use **Stop Gather** to interrupt it, or download the transcript from the conversation panel. **Gather’s settings** has a quiet-gap control and optional demo voice.
+
+The demo uses sample participants, scripted replies, and optional browser speech synthesis. It opens without an account, microphone, or API key. Hosted live rooms require a host key or an invitation.
+
+## Run it locally
+
+Use Node.js 22.13 or later. From the project root, run:
 
 ```sh
 npm ci
 npm run dev -- --port 3017
 ```
 
-Open http://localhost:3017. **Try demo** plays a scripted sample conversation without accessing your microphone or making model requests. You can ask a sample question, pause Gather, adjust the quiet gap, interrupt it, and download the transcript. Enable Demo voice in Gather’s settings to hear sample replies with your browser’s speech synthesis. The demo is a simulation, not a model evaluation.
+Open [localhost:3017](http://localhost:3017) to try the demo.
 
-## Run a local group call
+### Start a live room
 
-The local path uses the open-source LiveKit server and your Gemini Developer API key. No paid speech provider, OpenAI account, or LiveKit Cloud subscription is required. Docker must be running.
-
-1. Start the room service from the project root:
+1. Start LiveKit with Docker. Create the local server configuration and add a randomly generated host key. The included LiveKit credentials are for the loopback-only development server.
 
    ```sh
    docker compose up -d
    cp .env.example .dev.vars
+   openssl rand -hex 32
    ```
 
-   The included room credentials are the standard development values. The Compose ports are restricted to this computer. Restart the web preview after creating `.dev.vars`.
+   Set `GATHER_HOST_KEY` in `.dev.vars` to the generated value, then restart the web preview.
 
-2. From the `agent` directory, install the pinned Python environment:
+2. From `agent/`, install the locked Python environment and prepare the agent configuration.
 
    ```sh
    uv sync --locked
    cp .env.example .env.local
    ```
 
-   Create or select a Gemini key in [Google AI Studio](https://aistudio.google.com/apikey) and enter it privately in `agent/.env.local` as `GOOGLE_API_KEY`. That file is ignored by Git. `GEMINI_API_KEY` in the process environment is also supported. Never put a key in browser code or a room link.
-
-3. Start the AI participant from the `agent` directory:
+   Set `GOOGLE_API_KEY` in `agent/.env.local` using a key from [Google AI Studio](https://aistudio.google.com/apikey). The worker also accepts `GEMINI_API_KEY`. Start it from `agent/`.
 
    ```sh
    uv run main.py dev
    ```
 
-4. Open the web preview, choose **Create live room**, enter your name, and agree to the audio processing notice. Join with your microphone off. Open the same room link in a second browser tab or browser profile, then enable microphones when ready. Use headphones when testing multiple tabs on one computer.
+3. In the preview, select **Create live room**. Enter a display name and the host key, accept the audio notice, and join. Select **Copy invite** and open the link in a separate browser profile. Both microphones start off. Use headphones if both sessions are on the same computer.
 
-The development room link works on the computer running LiveKit. Calls between different devices need a reachable LiveKit server, HTTPS for microphone access, and appropriate networking/TURN configuration. The hosted web interface and the Python voice process are separate services; publishing the website does not start the Python process.
+4. Unmute both participants and check audio in both directions. Have one person ask, “Hey Gather, what did we decide?” while the other is still speaking. Gather should wait for both to finish. Start speaking during its reply to check that playback stops.
 
-## Gemini configuration and free-tier limits
+## Host live rooms
 
-| Purpose | Default model | Setting |
+The website runs on ChatGPT Sites. It serves the demo and signs LiveKit tokens in its server runtime. LiveKit provides WebRTC, and the Python worker runs as a separate service.
+
+1. Create a dedicated [LiveKit Cloud](https://cloud.livekit.io/) project on Build. Use its WebSocket URL and a server API key and secret. For self-hosting, use a publicly reachable LiveKit server with trusted TLS and configure its WebRTC ports and TURN for clients on different networks. [LiveKit deployment guide](https://docs.livekit.io/transport/self-hosting/deployment/).
+2. Put `GOOGLE_API_KEY` in an ignored agent secrets file. In `agent/`, connect the [LiveKit CLI](https://docs.livekit.io/reference/developer-tools/livekit-cli/) to the dedicated project and run `lk agent create --secrets-file <path-to-secrets-file>`. LiveKit Cloud injects its own project credentials at runtime. On a separate host, supply `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`, and `GOOGLE_API_KEY` to the worker and use `uv sync --locked` followed by `uv run main.py start`. [LiveKit agent deployment guide](https://docs.livekit.io/deploy/agents/quickstart/).
+3. Once the worker is ready, set `LIVEKIT_URL`, `LIVEKIT_API_KEY`, and `LIVEKIT_API_SECRET` in the Site’s runtime environment. Generate a separate strong `GATHER_HOST_KEY` and add it there as a secret. The Gemini key belongs only on the worker. Keep at least one of the live configuration values unset for a demo-only deployment.
+4. Repeat the two-browser walkthrough at the hosted URL. Share the host key only with people authorized to create rooms. Each copied invitation expires after two hours and grants guest access to one room. Anyone with that link can join until it expires. Guests can talk and ask questions. The host can also pause, stop, and set the quiet gap. The worker checks the role assigned by LiveKit, and the server issues 15-minute, room-scoped microphone and data tokens.
+
+### Plans and model settings
+
+LiveKit Cloud Build is $0 per month and includes 5,000 WebRTC participant minutes, 50 GB of downstream transfer, and 1,000 hosted agent session minutes. It allows one deployed agent and five concurrent agent sessions. A cold start can take 10–20 seconds. Ship starts at $50 per month. These limits fit a small invite-only trial if the Gemini project can sustain simultaneous transcription sessions. [LiveKit pricing](https://livekit.com/pricing) · [LiveKit quota and cold-start details](https://docs.livekit.io/deploy/admin/quotas-and-limits/).
+
+| Purpose | Default Gemini model | Setting |
 | --- | --- | --- |
-| Each participant’s speech recognition | `gemini-3.5-transcribe-live` | `GEMINI_STT_MODEL` |
-| Shared group response | `gemini-3.1-flash-lite` | `GEMINI_MODEL` |
-| Spoken response | `gemini-2.5-flash-preview-tts` | `GEMINI_TTS_MODEL` |
+| One transcription session per participant | `gemini-3.5-transcribe-live` | `GEMINI_STT_MODEL` |
+| Shared reply | `gemini-3.1-flash-lite` | `GEMINI_MODEL` |
+| Spoken reply | `gemini-2.5-flash-preview-tts` | `GEMINI_TTS_MODEL` |
 
-[Google’s pricing](https://ai.google.dev/gemini-api/docs/pricing/) lists free-tier availability for these models as checked on November 17, 2026. Access and quotas depend on the project, model, and region. Several participants create several transcription sessions, so a group call can reach a free-tier limit. This project does not enable billing, upgrade an account, or switch to another paid provider. An account already enrolled in paid API billing follows its own billing settings. Free-tier data handling follows Google’s published terms, including its product-improvement policy.
-
-## How the group conversation works
-
-- A separate LiveKit input session is pinned to every human participant. Speaker identity comes from the media track, rather than model-guessed diarization.
-- All final transcripts feed one bounded shared history. Ordinary human conversation receives no automatic reply.
-- Saying **Gather** or sending a text question requests a turn. One controller waits until every active human speaker has stopped and the quiet gap has elapsed.
-- New speech cancels a pending generation or stops Gather’s audio. A reply interrupted during playback is marked as interrupted, rather than recorded as fully spoken.
-- Muting Gather discards the pending request. Unmuting does not replay a stale answer. Pause, stop, and quiet-gap controls apply to the entire room.
-- The AI publishes one audio track, so every caller hears the same response. Browser data events are accepted only from participants that LiveKit identifies as agents.
-
-The controller holds at most 80 transcript entries, each capped at 2,000 characters, and bounds response generation and playout time. The browser displays the latest 200 transcript entries and stores no transcript in local storage or a database. Download a transcript before closing or reloading the tab. The app disables session recording; LiveKit and Google still process the live media required to provide the service.
+Google lists free-tier access for these models. Check the project’s active limits in AI Studio before relying on it for group calls. Google lists use of free-tier data for product improvement. The browser keeps the transcript in the tab and the app disables session recording. LiveKit and Google still process the live media. [Gemini pricing and data handling](https://ai.google.dev/gemini-api/docs/pricing/) · [Gemini rate limits](https://ai.google.dev/gemini-api/docs/rate-limits).
 
 ## Validate
 
 ```sh
 npm test
 npx tsc --noEmit
+npm run build
 python3 -m unittest discover -s agent -p 'test_floor.py' -v
 ```
 
-The offline tests cover overlapping speakers, cancellation during generation and speech, late transcription, a speaker arriving immediately before playout, mute/unmute, recovery after an error, bounded history, token scope, and malformed room events. They do not validate recognition quality, Gemini free-tier access, real network latency, or a real multi-person audio call. The live path needs configured service credentials to validate those behaviors end to end.
+The browser uses LiveKit for human audio. The worker pins a transcription session to each speaker, sends final transcripts to one bounded conversation history, and publishes one shared reply track. The floor tests cover overlapping speakers, late transcripts, interruption during generation and playback, and recovery after a provider error. Use a configured room to check Gemini recognition and playback end to end.
 
-## Design and source
-
-The interface uses locally hosted Instrument Sans and Instrument Serif, warm paper surfaces, dark audio tiles, an original vector acoustic sculpture, and a custom Gather mark. Font licenses are included under `public/fonts`. Keyboard dialogs, reduced-motion behavior, and responsive layouts are included.
-
-- `app/page.tsx`: room interface, explicit demo/live states, and LiveKit browser integration.
-- `app/api/token/route.ts`: short-lived, room-scoped tokens and dispatch for `gather-agent`.
-- `agent/main.py`: per-person transcription, shared Gemini generation, speech publication, and lifecycle cleanup.
-- `agent/floor.py`: provider-independent group turn scheduling.
-- `agent/test_floor.py` and `tests/room-contract.test.mjs`: offline validation.
-- `compose.yaml`: loopback-only development room server.
-
-Native Sites hosting uses `.openai/hosting.json` and the supplied build integration. Configure `LIVEKIT_URL`, `LIVEKIT_API_KEY`, and `LIVEKIT_API_SECRET` as server environment values for a hosted live room. Run the Python process with the same LiveKit project and a Gemini key on a reachable host. The default private preview remains a clearly labeled demo until the room service is configured. A room code is an invitation identifier; production room membership and host-only controls would require a separate authorization layer.
-
-References: [LiveKit multi-user transcription pattern](https://github.com/livekit/agents/blob/main/examples/other/transcription/multi-user-transcriber.py), [Gemini speech models](https://docs.livekit.io/agents/integrations/google/), and [Gemini API rate limits](https://ai.google.dev/gemini-api/docs/rate-limits).
+- `app/page.tsx` renders the demo, live room, and transcript.
+- `app/api/token/route.ts` checks access and issues room-scoped LiveKit credentials.
+- `agent/main.py` connects LiveKit tracks to Gemini transcription and publishes replies.
+- `agent/floor.py` tracks who is speaking and decides when Gather can respond.

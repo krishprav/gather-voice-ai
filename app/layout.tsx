@@ -3,7 +3,8 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: "Gather — Room to think",
-  description: "A shared audio room for your people, and one thoughtful AI participant.",
+  description: "A group audio room with an AI participant that waits for its turn. Try the scripted demo.",
+  referrer: "no-referrer",
   icons: {
     icon: "/favicon.svg",
     shortcut: "/favicon.svg",
