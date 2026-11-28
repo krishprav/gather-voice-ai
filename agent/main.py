@@ -23,6 +23,8 @@ from floor import FloorController
 
 load_dotenv(Path(__file__).with_name(".env.local"))
 load_dotenv(Path(__file__).with_name(".env"))
+# The SDK otherwise defaults to v1, where Gemini speechConfig is unavailable.
+os.environ.setdefault("GOOGLE_GENAI_API_VERSION", "beta")
 logger = logging.getLogger("gather")
 AGENT_NAME = "gather-agent"
 SYSTEM = """You are Gather, an openly identified AI participant in a group audio call.
@@ -71,26 +73,39 @@ class GatherRoom:
         self.closed = False
 
     async def generate(self, history: list[dict]) -> str:
-        response = await self.client.aio.models.generate_content(
-            model=os.getenv("GEMINI_MODEL", "gemini-3.1-flash-lite"),
-            contents="Group conversation, in order:\n" + json.dumps(history, ensure_ascii=False),
-            config=types.GenerateContentConfig(system_instruction=SYSTEM,
-                                               max_output_tokens=300, temperature=0.6),
-        )
+        try:
+            response = await self.client.aio.models.generate_content(
+                model=os.getenv("GEMINI_MODEL", "gemini-3.1-flash-lite"),
+                contents="Group conversation, in order:\n" + json.dumps(history, ensure_ascii=False),
+                config=types.GenerateContentConfig(system_instruction=SYSTEM,
+                                                   max_output_tokens=300, temperature=0.6),
+            )
+        except genai.errors.APIError as error:
+            logger.warning("Gemini reply failed (HTTP %s).", error.code)
+            raise
         if not response.text:
             raise RuntimeError("Gemini returned no spoken response.")
         return response.text.strip()[:2_000]
 
     async def speak(self, text: str):
         try:
-            await self.speaker.say(text, allow_interruptions=True)
+            handle = self.speaker.say(text, allow_interruptions=True)
+            await handle
+            if handle.exception() is not None:
+                raise RuntimeError("Gemini speech synthesis failed.")
+            if handle.interrupted:
+                raise asyncio.CancelledError
         except asyncio.CancelledError:
             self.interrupt()
             raise
 
     def interrupt(self):
         if self.speaker_started:
-            self.speaker.interrupt(force=True)
+            try:
+                self.speaker.interrupt(force=True)
+            except RuntimeError:
+                # LiveKit may close the session before the job shutdown callback.
+                self.speaker_started = False
 
     async def emit(self, event: dict):
         if not self.closed and self.ctx.room.isconnected():
@@ -120,9 +135,13 @@ class GatherRoom:
 
     async def start_listener(self, person: rtc.RemoteParticipant):
         session = AgentSession(
-            stt=google.beta.GeminiSTT(model=os.getenv("GEMINI_STT_MODEL", "gemini-3.5-transcribe-live"),
-                                     api_key=self.key, vertexai=False),
-            vad=self.vad, user_away_timeout=None,
+            stt=google.beta.GeminiSTT(
+                model=os.getenv("GEMINI_STT_MODEL", "gemini-3.5-transcribe-live"),
+                api_key=self.key, vertexai=False, language=None,
+                custom_vocabulary=["Gather"],
+                http_options=types.HttpOptions(api_version="v1beta"),
+            ),
+            vad=self.vad, turn_handling={"turn_detection": "vad"}, user_away_timeout=None,
         )
 
         @session.on("user_state_changed")
@@ -167,7 +186,7 @@ class GatherRoom:
 
     def received(self, packet: rtc.DataPacket):
         person = packet.participant
-        if (self.closed or person is None
+        if (self.closed or not self.speaker_started or person is None
                 or person.kind != rtc.ParticipantKind.PARTICIPANT_KIND_STANDARD
                 or not person.identity.startswith(("gather-host-", "gather-guest-"))
                 or packet.topic not in {"gather.ask", "gather.control"}
@@ -219,7 +238,7 @@ class GatherRoom:
         await self.client.aio.aclose()
 
 
-server = AgentServer()
+server = AgentServer(num_idle_processes=1, session_end_timeout=30)
 
 
 @server.rtc_session(agent_name=AGENT_NAME)

@@ -4,9 +4,11 @@ Gather is a group audio room with an AI participant. Say “Hey Gather” or sen
 
 ## Try Gather
 
-[Open the Gather demo](https://gather-voice-lab.tangyagate32.chatgpt.site/), then select **Try demo**. The sample conversation starts on its own. Select **Catch me up** for a scripted recap, use **Stop Gather** to interrupt it, or download the transcript from the conversation panel. **Gather’s settings** has a quiet-gap control and optional demo voice.
+[Open Gather](https://gather-voice-lab.tangyagate32.chatgpt.site/). Hosts select **Create live room**, then use **Copy invite** to share the room. Guests can open the link directly or paste it into **Join with an invite**. Everyone starts with their microphone off.
 
-The demo uses sample participants, scripted replies, and optional browser speech synthesis. It opens without an account, microphone, or API key. Hosted live rooms require a host key or an invitation.
+Say “Hey Gather” or select **Catch me up** to hear a reply. Speak again while Gather is replying to take the floor back. Use the conversation panel to ask by text or download the transcript.
+
+A deployment without live credentials opens the scripted preview. Choose **Try demo** to see the sample room with Praveen, Rohit, and Saijeet.
 
 ## Run it locally
 
@@ -80,7 +82,7 @@ python3 -m unittest discover -s agent -p 'test_floor.py' -v
 
 The browser uses LiveKit for human audio. The worker pins a transcription session to each speaker, sends final transcripts to one bounded conversation history, and publishes one shared reply track. The floor tests cover overlapping speakers, late transcripts, interruption during generation and playback, and recovery after a provider error. Use a configured room to check Gemini recognition and playback end to end.
 
-- `app/page.tsx` renders the demo, live room, and transcript.
+- `app/gather-room.tsx` renders the live room, transcript, and scripted preview.
 - `app/api/token/route.ts` checks access and issues room-scoped LiveKit credentials.
 - `agent/main.py` connects LiveKit tracks to Gemini transcription and publishes replies.
 - `agent/floor.py` tracks who is speaking and decides when Gather can respond.
