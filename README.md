@@ -66,7 +66,7 @@ LiveKit Cloud Build is $0 per month and includes 5,000 WebRTC participant minute
 | Purpose | Default Gemini model | Setting |
 | --- | --- | --- |
 | One transcription session per participant | `gemini-3.5-transcribe-live` | `GEMINI_STT_MODEL` |
-| Shared reply | `gemini-3.1-flash-lite` | `GEMINI_MODEL` |
+| Shared reply | `gemini-3.5-flash-lite` | `GEMINI_MODEL` |
 | Spoken reply | `gemini-2.5-flash-preview-tts` | `GEMINI_TTS_MODEL` |
 
 Google lists free-tier access for these models. Check the project’s active limits in AI Studio before relying on it for group calls. Google lists use of free-tier data for product improvement. The browser keeps the transcript in the tab and the app disables session recording. LiveKit and Google still process the live media. [Gemini pricing and data handling](https://ai.google.dev/gemini-api/docs/pricing/) · [Gemini rate limits](https://ai.google.dev/gemini-api/docs/rate-limits).
