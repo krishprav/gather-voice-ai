@@ -35,6 +35,7 @@ export default function GatherRoom({ configured }: { configured: boolean }) {
   const [mode, setMode] = useState<Mode>("preview");
   const [people, setPeople] = useState<Person[]>(SAMPLES);
   const [messages, setMessages] = useState<Message[]>(SEED);
+  const [hasLiveTranscript, setHasLiveTranscript] = useState(false);
   const [agentState, setAgentState] = useState("listening");
   const [agentMuted, setAgentMuted] = useState(false);
   const [micOn, setMicOn] = useState(false);
@@ -82,7 +83,6 @@ export default function GatherRoom({ configured }: { configured: boolean }) {
   const elapsedRef = useRef(elapsed);
   const demoVoice = useRef(false);
   const mutedRef = useRef(false);
-  const transcriptKind = useRef("Scripted demo transcript");
   const modeRef = useRef(mode);
   const quietRef = useRef(quietMs);
   const modalRef = useRef<HTMLElement>(null);
@@ -90,6 +90,7 @@ export default function GatherRoom({ configured }: { configured: boolean }) {
   useEffect(() => {
     if (!modal) return;
     const previous = document.activeElement as HTMLElement | null;
+    const fallback = modal === "join" ? createOrJoinButton.current : modal === "invite" ? pasteInviteButton.current : null;
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     const focusable = () => Array.from(modalRef.current?.querySelectorAll<HTMLElement>(
@@ -107,8 +108,7 @@ export default function GatherRoom({ configured }: { configured: boolean }) {
       document.body.style.overflow = previousOverflow;
       document.removeEventListener("keydown", keydown);
       if (previous && previous !== document.body && previous.isConnected) previous.focus();
-      else if (modal === "join") createOrJoinButton.current?.focus();
-      else if (modal === "invite") pasteInviteButton.current?.focus();
+      else if (fallback?.isConnected) fallback.focus();
     };
   }, [modal]);
 
@@ -117,8 +117,10 @@ export default function GatherRoom({ configured }: { configured: boolean }) {
   useEffect(() => { quietRef.current = quietMs; }, [quietMs]);
   useEffect(() => { mutedRef.current = agentMuted; }, [agentMuted]);
   useEffect(() => {
-    const url = new URL(window.location.href);
-    if (configured && (url.searchParams.has("room") || new URLSearchParams(url.hash.slice(1)).has("invite"))) {
+    if (!configured) return;
+    const frame = window.requestAnimationFrame(() => {
+      const url = new URL(window.location.href);
+      if (!url.searchParams.has("room") && !new URLSearchParams(url.hash.slice(1)).has("invite")) return;
       const invitation = invitationFrom(url);
       if (invitation) {
         setRoomCode(invitation.code); setGuestInvite(invitation.invite); setModal("join");
@@ -126,10 +128,18 @@ export default function GatherRoom({ configured }: { configured: boolean }) {
         setInviteError("This invitation is incomplete. Ask the host for the full link.");
         setModal("invite");
       }
-    }
-    return () => { attempt.current++; timers.current.forEach(clearTimeout);
-      void room.current?.disconnect(); if (demoVoice.current) window.speechSynthesis?.cancel(); };
+    });
+    return () => window.cancelAnimationFrame(frame);
   }, [configured]);
+  const cleanUpRoom = useCallback(() => {
+    attempt.current++;
+    timers.current.forEach(clearTimeout);
+    const current = room.current;
+    current?.removeAllListeners();
+    void current?.disconnect();
+    if (demoVoice.current) window.speechSynthesis?.cancel();
+  }, []);
+  useEffect(() => cleanUpRoom, [cleanUpRoom]);
   useEffect(() => {
     if (mode !== "demo" && mode !== "live") return;
     const timer = setInterval(() => setElapsed(n => n + 1), 1000);
@@ -140,8 +150,7 @@ export default function GatherRoom({ configured }: { configured: boolean }) {
     if (list && followTranscript.current) list.scrollTop = list.scrollHeight;
   }, [messages, panel]);
   useEffect(() => {
-    if (mode !== "live" || reconnecting) return;
-    if (agentPresent) { setAgentWaitExpired(false); return; }
+    if (mode !== "live" || reconnecting || agentPresent) return;
     const timer = setTimeout(() => setAgentWaitExpired(true), 25000);
     return () => clearTimeout(timer);
   }, [mode, agentPresent, reconnecting]);
@@ -211,7 +220,7 @@ export default function GatherRoom({ configured }: { configured: boolean }) {
     setAgentPresent(false); setNeedsAudio(false); setAgentError(""); setAgentWaitExpired(false);
     setReconnecting(false); setMicError(""); setMicBusy(false); setConnectionError(""); setRole(null);
     followTranscript.current = true;
-    transcriptKind.current = "Scripted demo transcript";
+    setHasLiveTranscript(false);
     clearDemo(); setMode("demo"); modeRef.current = "demo"; setPeople(SAMPLES);
     setPanel("transcript"); setInput(""); setMessages(SEED); setElapsed(24); setAgentState("listening"); setAgentMuted(false);
     mutedRef.current = false; setMicOn(false); setModal(null);
@@ -275,7 +284,7 @@ export default function GatherRoom({ configured }: { configured: boolean }) {
     attempt.current++; clearDemo();
     const current = room.current;
     const connecting = modeRef.current === "connecting";
-    const next = connecting && transcriptKind.current !== "Live room transcript" ? "preview" : "ended";
+    const next = connecting && !hasLiveTranscript ? "preview" : "ended";
     modeRef.current = next;
     room.current = null;
     current?.removeAllListeners();
@@ -323,7 +332,9 @@ export default function GatherRoom({ configured }: { configured: boolean }) {
       const refresh = () => {
         if (room.current !== current) return;
         const everyone: Participant[] = [current.localParticipant, ...current.remoteParticipants.values()];
-        setAgentPresent(everyone.some(p => p.kind === ParticipantKind.AGENT && p.name === "Gather · AI"));
+        const agentJoined = everyone.some(p => p.kind === ParticipantKind.AGENT && p.name === "Gather · AI");
+        setAgentPresent(agentJoined);
+        if (agentJoined) setAgentWaitExpired(false);
         setPeople(everyone.filter(p => p.kind !== ParticipantKind.AGENT).map((p, i) => ({
           id: p.identity, name: p.name || "Participant",
           detail: p === current.localParticipant ? "You" : "",
@@ -370,7 +381,7 @@ export default function GatherRoom({ configured }: { configured: boolean }) {
       await current.connect(data.url, data.token);
       if (generation !== attempt.current) { await current.disconnect(); return; }
       void current.startAudio().catch(() => { if (room.current === current) setNeedsAudio(true); });
-      transcriptKind.current = "Live room transcript";
+      setHasLiveTranscript(true);
       followTranscript.current = true;
       setMessages([]); setElapsed(0); setAgentMuted(false); setAgentState("listening");
       setPanel("transcript"); setInput(""); setConnectionError("");
@@ -412,7 +423,7 @@ export default function GatherRoom({ configured }: { configured: boolean }) {
     } catch { setModal("share"); }
   }
   function downloadTranscript() {
-    const text = ["Gather · The idea room", transcriptKind.current, "",
+    const text = ["Gather · The idea room", hasLiveTranscript ? "Live room transcript" : "Scripted demo transcript", "",
       ...messages.map(m => `[${m.time}] ${m.name}${m.role === "assistant" ? " (AI)" : ""}: ${m.interrupted ? "[Interrupted] " : ""}${m.text}`)].join("\n");
     const url = URL.createObjectURL(new Blob([text], { type: "text/plain" }));
     const a = document.createElement("a"); a.href = url; a.download = "gather-transcript.txt"; a.click();
@@ -465,6 +476,7 @@ export default function GatherRoom({ configured }: { configured: boolean }) {
     <div className={`app-shell${demo ? " demo-active" : live ? " live-active" : ""}`}>
       <a className="skip-link" href="#gather-room">Skip to room</a>
       <aside className="sidebar" aria-label="Gather navigation">
+        {/* eslint-disable-next-line @next/next/no-html-link-for-pages -- Reloading the lobby disconnects audio and clears the invite. */}
         <a className="brand" href="/" aria-label="Gather home"><span className="brand-icon"><GatherMark size={29} /></span>gather</a>
         <div className="workspace-label">Group audio with AI</div>
         <button className="new-room" onClick={() => setModal("help")} aria-label="How it works"><HelpCircle size={17} /> How it works</button>
@@ -482,6 +494,7 @@ export default function GatherRoom({ configured }: { configured: boolean }) {
 
       <div className="main-shell">
         <header className="topbar">
+          {/* eslint-disable-next-line @next/next/no-html-link-for-pages -- Reloading the lobby disconnects audio and clears the invite. */}
           <a className="mobile-brand" href="/" aria-label="Gather home"><GatherMark size={21} /> gather</a>
           <span className="breadcrumb">Gather <span>/</span> <strong>{showLiveLobby ? "Live rooms" : "The idea room"}</strong></span>
           <div className="topbar-right">
@@ -567,7 +580,7 @@ export default function GatherRoom({ configured }: { configured: boolean }) {
                   <Headphones size={40} aria-hidden="true" />
                   <h2>{connectionError ? "Disconnected" : "You left the room"}</h2>
                   <p>{connectionError || "Your transcript stays available in this tab."}</p>
-                  {transcriptKind.current === "Live room transcript" && configured && <button className="primary-button" onClick={() => setModal("join")}>Rejoin live room</button>}
+                  {hasLiveTranscript && configured && <button className="primary-button" onClick={() => setModal("join")}>Rejoin live room</button>}
                 </div>
               ) : (
                 <div className={`participant-grid${people.length > 3 ? " many" : ""}${live && people.length === 2 ? " trio" : ""}`}>
@@ -622,7 +635,7 @@ export default function GatherRoom({ configured }: { configured: boolean }) {
                   <button className="summary-button" onClick={e => void ask(e, "Gather, can you recap the conversation?")} disabled={!canAsk}><GatherMark size={15} /> Catch me up</button>
                   <button className="control-button stop-gather" aria-disabled={!busyAgent} onClick={interrupt}><Square size={15} /> Stop Gather</button>
                 </div>}
-                <div className="transcript-heading"><span>{transcriptKind.current === "Live room transcript" ? "Live transcript" : "Scripted transcript"}</span>
+                <div className="transcript-heading"><span>{hasLiveTranscript ? "Live transcript" : "Scripted transcript"}</span>
                   <button className="icon-button" aria-label="Download transcript" title="Download transcript" disabled={!messages.length} onClick={downloadTranscript}><Download size={17} /></button>
                 </div>
                 <div className="transcript-list" role="log" aria-label="Conversation transcript" tabIndex={0} ref={transcriptList}
