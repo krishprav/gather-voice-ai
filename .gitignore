@@ -27,7 +27,6 @@ yarn-error.log*
 .pnpm-debug.log*
 
 # Local environment and keys
-.env*
 !.env.example
 !**/.env.example
 .dev.vars*
@@ -51,3 +50,4 @@ __pycache__/
 
 # Local LiveKit Cloud deployment selection
 /agent/livekit.toml
+config.bat
