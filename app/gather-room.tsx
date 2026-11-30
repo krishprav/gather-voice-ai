@@ -24,6 +24,13 @@ const SEED: Message[] = [
 const initials = (name: string) => name.split(" ").map(w => w[0]).slice(0, 2).join("").toUpperCase();
 const clock = (s: number) => `${Math.floor(s / 60).toString().padStart(2, "0")}:${(s % 60).toString().padStart(2, "0")}`;
 
+function invitationFrom(url: URL) {
+  const code = url.searchParams.get("room");
+  const invite = new URLSearchParams(url.hash.slice(1)).get("invite");
+  if (!code || !/^gather-[a-z0-9]{8,32}$/.test(code) || !invite || !/^\d{10}\.[a-f0-9]{64}$/.test(invite)) return null;
+  return { code, invite };
+}
+
 export default function GatherRoom({ configured }: { configured: boolean }) {
   const [mode, setMode] = useState<Mode>("preview");
   const [people, setPeople] = useState<Person[]>(SAMPLES);
@@ -36,6 +43,7 @@ export default function GatherRoom({ configured }: { configured: boolean }) {
   const [agentError, setAgentError] = useState("");
   const [reconnecting, setReconnecting] = useState(false);
   const [connectionError, setConnectionError] = useState("");
+  const [joinError, setJoinError] = useState("");
   const [micError, setMicError] = useState("");
   const [micBusy, setMicBusy] = useState(false);
   const [role, setRole] = useState<"host" | "guest" | null>(null);
@@ -62,6 +70,10 @@ export default function GatherRoom({ configured }: { configured: boolean }) {
   const followTranscript = useRef(true);
   const conversationPanel = useRef<HTMLElement>(null);
   const roomFeedback = useRef<HTMLDivElement>(null);
+  const callMic = useRef<HTMLButtonElement>(null);
+  const joinFeedback = useRef<HTMLParagraphElement>(null);
+  const createOrJoinButton = useRef<HTMLButtonElement>(null);
+  const pasteInviteButton = useRef<HTMLButtonElement>(null);
   const timers = useRef(new Set<ReturnType<typeof setTimeout>>());
   const currentSpeech = useRef<SpeechSynthesisUtterance | null>(null);
   const activeDemoReply = useRef<string | null>(null);
@@ -91,8 +103,13 @@ export default function GatherRoom({ configured }: { configured: boolean }) {
       else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
     };
     document.addEventListener("keydown", keydown);
-    return () => { document.body.style.overflow = previousOverflow;
-      document.removeEventListener("keydown", keydown); previous?.focus(); };
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      document.removeEventListener("keydown", keydown);
+      if (previous && previous !== document.body && previous.isConnected) previous.focus();
+      else if (modal === "join") createOrJoinButton.current?.focus();
+      else if (modal === "invite") pasteInviteButton.current?.focus();
+    };
   }, [modal]);
 
   useEffect(() => { elapsedRef.current = elapsed; }, [elapsed]);
@@ -100,14 +117,19 @@ export default function GatherRoom({ configured }: { configured: boolean }) {
   useEffect(() => { quietRef.current = quietMs; }, [quietMs]);
   useEffect(() => { mutedRef.current = agentMuted; }, [agentMuted]);
   useEffect(() => {
-    const invited = new URLSearchParams(window.location.search).get("room");
-    const invitation = new URLSearchParams(window.location.hash.slice(1)).get("invite");
-    if (invited && /^gather-[a-z0-9]{8,32}$/.test(invited)) {
-      setRoomCode(invited); setGuestInvite(invitation || ""); setModal("join");
+    const url = new URL(window.location.href);
+    if (configured && (url.searchParams.has("room") || new URLSearchParams(url.hash.slice(1)).has("invite"))) {
+      const invitation = invitationFrom(url);
+      if (invitation) {
+        setRoomCode(invitation.code); setGuestInvite(invitation.invite); setModal("join");
+      } else {
+        setInviteError("This invitation is incomplete. Ask the host for the full link.");
+        setModal("invite");
+      }
     }
     return () => { attempt.current++; timers.current.forEach(clearTimeout);
       void room.current?.disconnect(); if (demoVoice.current) window.speechSynthesis?.cancel(); };
-  }, []);
+  }, [configured]);
   useEffect(() => {
     if (mode !== "demo" && mode !== "live") return;
     const timer = setInterval(() => setElapsed(n => n + 1), 1000);
@@ -118,15 +140,20 @@ export default function GatherRoom({ configured }: { configured: boolean }) {
     if (list && followTranscript.current) list.scrollTop = list.scrollHeight;
   }, [messages, panel]);
   useEffect(() => {
-    if (mode !== "live" || agentPresent || reconnecting) return;
+    if (mode !== "live" || reconnecting) return;
+    if (agentPresent) { setAgentWaitExpired(false); return; }
     const timer = setTimeout(() => setAgentWaitExpired(true), 25000);
     return () => clearTimeout(timer);
   }, [mode, agentPresent, reconnecting]);
   useEffect(() => {
-    if (mode === "ended" || (mode === "preview" && connectionError)) {
+    if (mode === "live") callMic.current?.focus({ preventScroll: true });
+    if (mode === "ended" || mode === "connecting") {
       roomFeedback.current?.focus({ preventScroll: true });
     }
-  }, [mode, connectionError]);
+  }, [mode]);
+  useEffect(() => {
+    if (modal === "join" && joinError) joinFeedback.current?.focus();
+  }, [modal, joinError]);
   useEffect(() => { if (!notice) return; const timer = setTimeout(() => setNotice(""), 6500);
     return () => clearTimeout(timer); }, [notice]);
   const addMessage = useCallback((speaker: string, text: string, role = "user") => {
@@ -247,32 +274,47 @@ export default function GatherRoom({ configured }: { configured: boolean }) {
   async function leave() {
     attempt.current++; clearDemo();
     const current = room.current;
+    const connecting = modeRef.current === "connecting";
+    const next = connecting && transcriptKind.current !== "Live room transcript" ? "preview" : "ended";
+    modeRef.current = next;
     room.current = null;
     current?.removeAllListeners();
     await current?.disconnect();
-    audioRoot.current?.replaceChildren(); setMicOn(false); setAgentPresent(false); setPeople([]);
-    setAgentState("listening"); setMode("ended"); modeRef.current = "ended";
-    setConnectionError(""); setReconnecting(false); setMicError(""); setMicBusy(false);
+    audioRoot.current?.replaceChildren(); setMicOn(false); setAgentPresent(false); setPeople(next === "preview" ? SAMPLES : []);
+    setAgentState("listening"); setMode(next); setPanel("transcript");
+    if (connecting && next === "preview") setModal("join");
+    if (!connecting) setConnectionError("");
+    setReconnecting(false); setMicError(""); setMicBusy(false);
     setNeedsAudio(false); setNotice("");
   }
   async function joinLive(event: React.FormEvent) {
-    event.preventDefault(); if (!consent || !name.trim() || !configured) return;
-    clearDemo(); const generation = ++attempt.current;
+    event.preventDefault();
+    if (!consent || !name.trim() || !configured || modeRef.current === "connecting") return;
+    clearDemo();
+    const generation = ++attempt.current;
+    const previousMode = mode === "ended" ? "ended" : "preview";
+    const code = roomCode || `gather-${crypto.randomUUID().replaceAll("-", "")}`;
     const previous = room.current;
     room.current = null;
     previous?.removeAllListeners();
-    await previous?.disconnect();
-    audioRoot.current?.replaceChildren();
-    const code = roomCode || `gather-${crypto.randomUUID().replaceAll("-", "")}`;
     setRoomCode(code); setMode("connecting"); modeRef.current = "connecting"; setModal(null);
-    setReconnecting(false); setConnectionError(""); setAgentError(""); setAgentWaitExpired(false);
+    setReconnecting(false); setJoinError(""); setAgentError(""); setAgentWaitExpired(false);
     setMicError(""); setMicBusy(false); setNeedsAudio(false); setAgentPresent(false); setNotice("");
     let connection: Room | null = null;
+    let failureMessage = "Couldn’t connect to the room. Check your connection and try again.";
     try {
+      await previous?.disconnect();
+      if (generation !== attempt.current) return;
+      audioRoot.current?.replaceChildren();
       const response = await fetch("/api/token", { method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name, room: code, hostKey, invite: guestInvite }) });
+        body: JSON.stringify({ name: name.trim(), room: code, ...(guestInvite ? { invite: guestInvite } : { hostKey }) }) });
       const data = await response.json() as { token: string; url: string; role: "host" | "guest"; invite?: string; error?: string };
-      if (!response.ok) throw new Error(data.error || "Could not join this room.");
+      if (response.status === 403) {
+        failureMessage = guestInvite ? "This invitation is invalid or has expired. Ask the host for a fresh link." : "That host key didn’t match. Check it and try again.";
+      }
+      if (response.status === 400 && data.error) failureMessage = data.error;
+      if (response.status === 503) failureMessage = "Live rooms are temporarily unavailable. Try again in a moment.";
+      if (!response.ok) throw new Error(data.error || failureMessage);
       const { Room: LiveRoom, RoomEvent, Track, ParticipantKind } = await import("livekit-client");
       if (generation !== attempt.current) return;
       connection = new LiveRoom({ adaptiveStream: true, dynacast: true,
@@ -283,8 +325,8 @@ export default function GatherRoom({ configured }: { configured: boolean }) {
         const everyone: Participant[] = [current.localParticipant, ...current.remoteParticipants.values()];
         setAgentPresent(everyone.some(p => p.kind === ParticipantKind.AGENT && p.name === "Gather · AI"));
         setPeople(everyone.filter(p => p.kind !== ParticipantKind.AGENT).map((p, i) => ({
-          id: p.identity, name: p === current.localParticipant ? `${name} (you)` : p.name || "Participant",
-          detail: p === current.localParticipant ? "You’re in the room" : "In the room",
+          id: p.identity, name: p.name || "Participant",
+          detail: p === current.localParticipant ? "You" : "",
           color: ["lilac", "sage", "sand", "blue"][i % 4], speaking: p.isSpeaking, muted: !p.isMicrophoneEnabled,
         }))); setMicOn(current.localParticipant.isMicrophoneEnabled);
       };
@@ -331,15 +373,17 @@ export default function GatherRoom({ configured }: { configured: boolean }) {
       transcriptKind.current = "Live room transcript";
       followTranscript.current = true;
       setMessages([]); setElapsed(0); setAgentMuted(false); setAgentState("listening");
+      setPanel("transcript"); setInput(""); setConnectionError("");
       setRole(data.role); setShareInvite(data.invite || "");
       setMode("live"); modeRef.current = "live"; refresh();
-      setNotice("You joined with your microphone off. Turn it on when you’re ready.");
-    } catch (error) {
+    } catch {
       connection?.removeAllListeners();
       await connection?.disconnect(); if (generation !== attempt.current) return;
       room.current = null; audioRoot.current?.replaceChildren();
-      setMode("preview"); modeRef.current = "preview"; setPeople(SAMPLES);
-      setConnectionError(error instanceof Error ? error.message : "Could not connect. Please try again.");
+      setMode(previousMode); modeRef.current = previousMode;
+      setPeople(previousMode === "preview" ? SAMPLES : []);
+      setJoinError(failureMessage);
+      setModal("join");
     }
   }
   async function ask(event: React.FormEvent, prompt = input) {
@@ -390,21 +434,25 @@ export default function GatherRoom({ configured }: { configured: boolean }) {
 
   function openInvitedRoom(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const url = URL.parse(pastedInvite.trim(), window.location.origin);
-    const code = url?.searchParams.get("room");
-    const invite = url && new URLSearchParams(url.hash.slice(1)).get("invite");
-    if (url?.origin !== window.location.origin || !code || !/^gather-[a-z0-9]{8,32}$/.test(code) ||
-        !invite || !/^\d{10}\.[a-f0-9]{64}$/.test(invite)) {
+    let invitation: ReturnType<typeof invitationFrom> = null;
+    try {
+      const url = new URL(pastedInvite.trim(), window.location.origin);
+      if (url.origin === window.location.origin) invitation = invitationFrom(url);
+    } catch { /* The invite field shows the validation error below. */ }
+    if (!invitation) {
       setInviteError("Paste a Gather invitation link from the room’s host.");
       return;
     }
+    const { code, invite } = invitation;
     const params = new URLSearchParams({ room: code });
     const fragment = new URLSearchParams({ invite });
-    window.location.assign(`/?${params}#${fragment}`);
+    window.history.replaceState(window.history.state, "", `/?${params}#${fragment}`);
+    setRoomCode(code); setGuestInvite(invite); setInviteError(""); setJoinError(""); setModal("join");
   }
 
   function openHostRoom() {
-    setRoomCode(""); setGuestInvite(""); setShareInvite(""); setModal("join");
+    if (guestInvite) window.history.replaceState(window.history.state, "", "/");
+    setRoomCode(""); setGuestInvite(""); setShareInvite(""); setJoinError(""); setModal("join");
   }
 
   function showConversation() {
@@ -414,7 +462,7 @@ export default function GatherRoom({ configured }: { configured: boolean }) {
   }
 
   return (
-    <div className={`app-shell${demo ? " demo-active" : ""}`}>
+    <div className={`app-shell${demo ? " demo-active" : live ? " live-active" : ""}`}>
       <a className="skip-link" href="#gather-room">Skip to room</a>
       <aside className="sidebar" aria-label="Gather navigation">
         <a className="brand" href="/" aria-label="Gather home"><span className="brand-icon"><GatherMark size={29} /></span>gather</a>
@@ -437,7 +485,7 @@ export default function GatherRoom({ configured }: { configured: boolean }) {
           <a className="mobile-brand" href="/" aria-label="Gather home"><GatherMark size={21} /> gather</a>
           <span className="breadcrumb">Gather <span>/</span> <strong>{showLiveLobby ? "Live rooms" : "The idea room"}</strong></span>
           <div className="topbar-right">
-            <span className={`connection-pill ${live && !reconnecting ? "connected" : ""}`}><i aria-hidden="true" />{roomStatus}</span>
+            <span className={`connection-pill ${live && !reconnecting ? "connected" : ""}`} role="status"><i aria-hidden="true" />{roomStatus}</span>
             <button className="icon-button topbar-help" aria-label="How Gather works" onClick={() => setModal("help")}><HelpCircle size={20} /></button>
           </div>
         </header>
@@ -445,18 +493,17 @@ export default function GatherRoom({ configured }: { configured: boolean }) {
           <section className="room-heading" aria-labelledby="room-heading">
             <div>
               <h1 id="room-heading">{showLiveLobby ? "Gather around" : "The idea room"}</h1>
-              <p>{demo ? "Watch Gather wait for a pause, then try asking for a recap." :
-                live ? "An audio room for your group, with Gather on hand when invited." :
-                "A group audio room with an AI participant that waits for its turn."}</p>
+              {(showLiveLobby || demo || mode === "preview") && <p>{demo ? "Watch Gather wait for a pause, then try asking for a recap." :
+                "A group audio room with an AI participant that waits for its turn."}</p>}
               {!configured && !inRoom && mode !== "connecting" && <p className="demo-description">Try a scripted conversation in seconds. No account, microphone, or API key needed.</p>}
             </div>
             <div className="heading-actions">
               {!configured && !live && mode !== "connecting" && <button className="primary-button demo-start" onClick={startDemo} ref={demoStartButton}><Play size={16} />{demo ? "Replay demo" : "Try demo"}</button>}
               {showLiveLobby && <>
-                <button className="primary-button demo-start" onClick={isGuest ? () => setModal("join") : openHostRoom}>
+                <button ref={createOrJoinButton} className="primary-button demo-start" onClick={isGuest ? () => setModal("join") : openHostRoom}>
                   {isGuest ? <Headphones size={16} /> : <Plus size={16} />}{isGuest ? "Join live room" : "Create live room"}
                 </button>
-                <button className="invite-button" onClick={() => { setInviteError(""); setModal("invite"); }}><Link2 size={16} /> Join with an invite</button>
+                <button ref={pasteInviteButton} className="invite-button" onClick={() => { setInviteError(""); setModal("invite"); }}><Link2 size={16} /> Join with an invite</button>
               </>}
               {!configured && !inRoom && mode !== "connecting" && <button className="invite-button" onClick={() => setModal("join")}><HelpCircle size={16} /> About live rooms</button>}
               {configured && mode === "ended" && <button className="invite-button" onClick={openHostRoom}><Plus size={16} /> Start a new room</button>}
@@ -464,11 +511,30 @@ export default function GatherRoom({ configured }: { configured: boolean }) {
                 {copied ? <Check size={16} /> : <Link2 size={16} />}{copied ? "Link copied" : "Copy invite"}
               </button>}
             </div>
+            {showLiveLobby && !isGuest && <p className="lobby-access">Hosts use a private key. Guests join with an invite and a display name.</p>}
           </section>
 
-          {connectionError && mode !== "ended" && <div className="room-feedback" ref={roomFeedback} tabIndex={-1}>
-            <p role="status">{connectionError}</p>
-            <button className="text-button" onClick={() => setModal("join")}>Try joining again</button>
+          {live && <div className="live-toolbar">
+            <div className="call-controls" role="group" aria-label="Call controls">
+              <button ref={callMic} className={`control-button call-mic ${micOn ? "mic-on" : "off"}`} onClick={toggleMic}
+                disabled={reconnecting} aria-disabled={micBusy} aria-label={micOn ? "Mute microphone" : "Unmute microphone"}
+                aria-describedby="microphone-status">
+                {micOn ? <Mic size={18} /> : <MicOff size={18} />}<span>{micOn ? "Mute" : "Unmute"}</span>
+              </button>
+              {role === "host" && <button className="control-button stop-gather" aria-label="Stop Gather" title="Stop Gather"
+                disabled={!canControl || !busyAgent} onClick={interrupt}><Square size={16} /><span>Stop Gather</span></button>}
+              <button className="control-button transcript-jump" aria-label="Show transcript" title="Show transcript" onClick={showConversation}>
+                <MessageSquare size={18} /><span>Transcript</span>
+              </button>
+              <span className="live-mic-status" id="microphone-status" role="status">{micBusy ? "Checking microphone…" : micOn ? "Microphone on" : "Microphone off"}</span>
+              <button className="leave-button" onClick={leave} aria-label="Leave room"><PhoneOff size={17} /><span>Leave</span></button>
+            </div>
+            {needsAudio && !reconnecting && <button className="audio-enable" onClick={enableAudio}><Volume2 size={17} /> Enable room audio</button>}
+            <div className="live-feedback" role="status">
+              {reconnecting && <p>Connection interrupted. Reconnecting to the room…</p>}
+              {!reconnecting && micError && <p>{micError}</p>}
+              {!reconnecting && agentError && <p>{agentError}</p>}
+            </div>
           </div>}
           {showLiveLobby ? (
             <section className="live-lobby" aria-labelledby="live-lobby-title">
@@ -479,9 +545,9 @@ export default function GatherRoom({ configured }: { configured: boolean }) {
                 <span><MicOff size={17} /> Everyone joins with their microphone off.</span>
               </div>
             </section>
-          ) : <div className="meeting-layout">
-            <section className="stage-column" aria-label={live ? "Live participants" : "Sample participants"}>
-              <div className="stage-toolbar">
+          ) : <div className={`meeting-layout${mode === "connecting" ? " connecting-layout" : ""}`}>
+            <section className="stage-column" aria-label={live ? "Live participants" : demo || mode === "preview" ? "Sample participants" : "Room connection"}>
+              {(inRoom || mode === "preview") && <div className="stage-toolbar">
                 <div>
                   <span className="room-dot" aria-hidden="true" />{live ? "In the room" : "Sample room"}
                   <span className="participant-total" aria-label={live ? `${people.length + Number(agentPresent)} participants` : "4 sample seats"}>
@@ -489,9 +555,13 @@ export default function GatherRoom({ configured }: { configured: boolean }) {
                   </span>
                 </div>
                 <span className="meeting-timer">{live || demo ? clock(elapsed) : "Room preview"}</span>
-              </div>
+              </div>}
               {mode === "connecting" ? (
-                <div className="ended-room" role="status"><Headphones size={40} /><h2>Connecting to the room</h2><p>Your microphone will stay off when you join.</p></div>
+                <div className="ended-room" ref={roomFeedback} tabIndex={-1}>
+                  <Headphones size={40} aria-hidden="true" /><h2>Connecting to the room</h2>
+                  <p>Your microphone will stay off when you join.</p>
+                  <button className="leave-button" aria-label="Cancel connection" onClick={leave}><X size={17} /> Cancel</button>
+                </div>
               ) : mode === "ended" ? (
                 <div className="ended-room" ref={roomFeedback} tabIndex={-1}>
                   <Headphones size={40} aria-hidden="true" />
@@ -500,13 +570,13 @@ export default function GatherRoom({ configured }: { configured: boolean }) {
                   {transcriptKind.current === "Live room transcript" && configured && <button className="primary-button" onClick={() => setModal("join")}>Rejoin live room</button>}
                 </div>
               ) : (
-                <div className={`participant-grid ${people.length > 3 ? "many" : ""}`}>
+                <div className={`participant-grid${people.length > 3 ? " many" : ""}${live && people.length === 2 ? " trio" : ""}`}>
                   {people.map(person => (
                     <article key={person.id} className={`person-card ${person.color} ${person.speaking ? "is-speaking" : ""}`}>
                       <span className="card-corner" aria-hidden="true"><span className="signal-bars"><i /><i /><i /></span></span>
                       <div className="avatar-wrap" aria-hidden="true"><div className="person-avatar">{initials(person.name)}</div>{person.speaking && <span className="speaking-ring" />}</div>
                       <div className="person-footer">
-                        <div><strong>{person.name}</strong><small>{person.detail}</small></div>
+                        <div><strong>{person.name}</strong>{person.detail && <small>{person.detail}</small>}</div>
                         <span className={`mic-indicator ${person.speaking ? "speaking" : ""}`} role="img" aria-label={person.muted ? "Microphone off" : person.speaking ? "Speaking" : "Microphone on"}>
                           {person.muted ? <MicOff size={15} /> : person.speaking ? <AudioLines size={17} /> : <Mic size={15} />}
                         </span>
@@ -532,27 +602,17 @@ export default function GatherRoom({ configured }: { configured: boolean }) {
                 <p>{!agentPresent ? (agentWaitExpired ? "Gather is unavailable. You can still talk with everyone in the room." : "Gather is connecting. You can talk while you wait.") :
                   <>Say <strong>“Hey Gather”</strong> or send a question. Gather waits for everyone to finish.</>}</p>
               </div>}
-              {live && <div className="live-feedback" role="status">
-                {reconnecting && <p>Connection interrupted. Reconnecting to the room…</p>}
-                {!reconnecting && micError && <p>{micError}</p>}
-                {!reconnecting && agentError && <p>{agentError}</p>}
-                {!reconnecting && !agentPresent && agentWaitExpired && <p>Live AI is unavailable. Room audio is still connected.</p>}
-              </div>}
-              {(inRoom || mode === "connecting") && <div className="call-controls">
+              {demo && <div className="call-controls">
                 <div className="control-center">
-                  {live && <button className={`control-button ${micOn ? "" : "off"}`} onClick={toggleMic} disabled={micBusy || reconnecting} aria-label={micOn ? "Mute microphone" : "Unmute microphone"} title={micOn ? "Mute microphone" : "Unmute microphone"}>{micOn ? <Mic size={20} /> : <MicOff size={20} />}</button>}
-                  {live && role === "host" && <button className="control-button stop-gather" aria-label="Stop Gather" title="Stop Gather" disabled={!canControl || !busyAgent} onClick={interrupt}><Square size={16} /><span>Stop Gather</span></button>}
-                  {inRoom && <button className={`control-button${demo ? " transcript-jump" : ""}`} aria-label="Show transcript" title="Show transcript" onClick={showConversation}>
-                    <MessageSquare size={18} />{demo && <span>Transcript</span>}
-                  </button>}
-                  <button className="leave-button" onClick={leave} aria-label={demo ? "Leave demo" : mode === "connecting" ? "Cancel connection" : "Leave room"}><PhoneOff size={18} /><span>{mode === "connecting" ? "Cancel" : demo ? "Leave demo" : "Leave"}</span></button>
+                  <button className="control-button transcript-jump" aria-label="Show transcript" title="Show transcript" onClick={showConversation}>
+                    <MessageSquare size={18} /><span>Transcript</span>
+                  </button>
+                  <button className="leave-button" onClick={leave}><PhoneOff size={18} /><span>Leave demo</span></button>
                 </div>
-                {live && <span className="privacy-note"><ShieldCheck size={14} />{micOn ? "Microphone on" : "Microphone off"}</span>}
               </div>}
-              {needsAudio && live && !reconnecting && <button className="audio-enable" onClick={enableAudio}><Volume2 size={16} /> Enable room audio</button>}
             </section>
 
-            <aside className="conversation-panel" aria-label="Conversation and preferences" ref={conversationPanel} tabIndex={-1}>
+            {mode !== "connecting" && <aside className="conversation-panel" aria-label="Conversation and preferences" ref={conversationPanel} tabIndex={-1}>
               <div className="panel-tabs" aria-label="Room panels">
                 <button className={panel === "transcript" ? "active" : ""} aria-pressed={panel === "transcript"} onClick={() => setPanel("transcript")}>Conversation</button>
                 <button className={panel === "settings" ? "active" : ""} aria-pressed={panel === "settings"} onClick={() => setPanel("settings")}>Gather’s settings</button>
@@ -573,13 +633,15 @@ export default function GatherRoom({ configured }: { configured: boolean }) {
                     <div><div className="message-meta"><strong>{m.name}</strong>{m.role === "assistant" && <span className="message-ai-label">AI</span>}<span className="message-time">{m.time}</span>{m.interrupted && <span className="interrupted-label">Interrupted</span>}</div><p>{m.text}</p></div>
                   </article>)}
                 </div>
-                {(inRoom || mode === "connecting") && <div className="ask-area">
+                {inRoom && <div className="ask-area">
                   {!demo && <button className="summary-button" onClick={e => void ask(e, "Gather, can you recap the conversation?")} disabled={!canAsk}><GatherMark size={14} /> Catch me up</button>}
                   <form className="ask-form" onSubmit={ask}>
                     <input value={input} onChange={e => setInput(e.target.value)} maxLength={1000} placeholder={demo ? "Try a sample question…" : "Ask Gather a question…"} aria-label="Message Gather" disabled={!canAsk} />
                     <button type="submit" aria-label="Send message to Gather" disabled={!input.trim() || !canAsk}><Send size={16} /></button>
                   </form>
-                  <small>{demo ? "Demo replies are scripted." : agentPresent ? "Questions and replies are shared with the room." : "Questions will be enabled when Gather joins."}</small>
+                  <small>{demo ? "Demo replies are scripted." : agentMuted ? "The host paused Gather’s replies." :
+                    agentPresent ? "Questions and replies are shared with the room." :
+                    agentWaitExpired ? "Gather is unavailable." : "You can ask a question when Gather joins."}</small>
                 </div>}
               </> : <div className="settings-content">
                 <div className="settings-intro"><span className="settings-orb"><GatherMark size={27} /></span><h2>Gather’s settings</h2>
@@ -607,7 +669,7 @@ export default function GatherRoom({ configured }: { configured: boolean }) {
                 </div>}
                 <div className="settings-footnote"><ShieldCheck size={17} /><p>Transcripts stay in this tab until you download them. Live audio is processed by LiveKit and Google.</p></div>
               </div>}
-            </aside>
+            </aside>}
           </div>}
         </main>
       </div>
@@ -632,10 +694,11 @@ export default function GatherRoom({ configured }: { configured: boolean }) {
             <p>This site runs the scripted demo. A live room uses LiveKit and an invitation from the host. Everyone joins with their microphone off.</p>
             <button className="primary-button" data-initial-focus onClick={startDemo}><Play size={16} /> Try demo</button>
           </> : <>
-            <p>{isGuest ? "You were invited to an audio room with Gather." : "Enter the host key to open an invite-only audio room."}</p>
+            <p>{isGuest ? "You were invited to the idea room. You can listen before turning on your microphone." : "Use your host key to open a room and invite your group."}</p>
             <form onSubmit={joinLive}>
+              {joinError && <p className="form-error join-error" ref={joinFeedback} tabIndex={-1} aria-live="polite">{joinError}</p>}
               <label htmlFor="display-name">Display name</label>
-              <input id="display-name" data-initial-focus value={name} onChange={e => setName(e.target.value)} maxLength={40} placeholder="Your name" required />
+              <input id="display-name" data-initial-focus value={name} onChange={e => setName(e.target.value)} maxLength={40} autoComplete="nickname" required />
               {!isGuest && <>
                 <label htmlFor="host-key">Host key</label>
                 <input id="host-key" type="password" autoComplete="off" value={hostKey} onChange={e => setHostKey(e.target.value)} maxLength={200} required />
@@ -644,6 +707,8 @@ export default function GatherRoom({ configured }: { configured: boolean }) {
                 <span>I agree to share my voice with the room and with LiveKit and Google for live transcription and responses.</span>
               </label>
               <button type="submit" className="primary-button" disabled={!consent || !name.trim() || (!isGuest && !hostKey)}>Join with microphone off</button>
+              {isGuest && joinError && <button type="button" className="text-button another-invite"
+                onClick={() => { setPastedInvite(""); setInviteError(""); setModal("invite"); }}>Use another invite</button>}
             </form>
           </> : <>
             <p>Gather is the AI participant in a group audio room. It listens to the conversation and adds a thought when invited.</p>

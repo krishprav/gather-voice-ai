@@ -4,9 +4,11 @@ Gather is a group audio room with an AI participant. Say “Hey Gather” or sen
 
 ## Try Gather
 
-[Open Gather](https://gather-voice-lab.tangyagate32.chatgpt.site/). Hosts select **Create live room**, then use **Copy invite** to share the room. Guests can open the link directly or paste it into **Join with an invite**. Everyone starts with their microphone off.
+[Open Gather](https://gather-voice-lab.tangyagate32.chatgpt.site/). To try a live call as a guest, open a room invitation from the host or paste it into **Join with an invite**. Enter a display name and join with your microphone off. Guest access needs no account or API key.
 
-Say “Hey Gather” or select **Catch me up** to hear a reply. Speak again while Gather is replying to take the floor back. Use the conversation panel to ask by text or download the transcript.
+If you have the host key, select **Create live room** and use **Copy invite** to bring someone in. Invitations expire after two hours.
+
+Select **Unmute** and say “Hey Gather,” or select **Catch me up** to hear a reply. Speak again while Gather is replying to take the floor back. Use **Transcript** to ask by text or download the conversation. You can keep listening if your browser blocks microphone access.
 
 A deployment without live credentials opens the scripted preview. Choose **Try demo** to see the sample room with Praveen, Rohit, and Saijeet.
 

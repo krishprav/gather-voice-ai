@@ -244,6 +244,81 @@
 .live-lobby-copy p { margin: .75rem 0 1rem; font-size: 1rem; line-height: 1.55; }
 .live-lobby-copy span { display: flex; align-items: center; gap: .5rem; font-size: .875rem; color: #465b35; }
 .form-error { color: #834731; font-size: .875rem; line-height: 1.45; }
+.room-heading .lobby-access { margin-top: -.25rem; font-size: .875rem; color: #53624a; }
+.connection-pill.connected { color: #405a2f; }
+.live-active .room-heading { margin-bottom: 1rem; }
+.live-active .room-heading h1 { margin-bottom: 0; }
+.live-toolbar { margin-bottom: 1.25rem; }
+.live-toolbar .call-controls {
+  justify-content: flex-start;
+  gap: .5rem;
+  flex-wrap: wrap;
+  min-height: 0;
+  padding: .625rem;
+  border-color: #cdd7c3;
+}
+.live-toolbar .call-mic {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: .5rem;
+  width: auto;
+  padding-inline: .75rem;
+  font-size: .875rem;
+  color: #fffefa;
+  background: #365543;
+  border-color: #365543;
+}
+.live-toolbar .call-mic.mic-on { background: #eaf0e0; border-color: #d4dfc7; color: #324d35; }
+.live-toolbar .call-mic[aria-disabled="true"] { cursor: progress; }
+.live-toolbar .stop-gather { color: #465e39; font-size: .875rem; }
+.live-toolbar .leave-button { padding-inline: .75rem; }
+.live-mic-status { margin-inline-start: auto; padding-inline: .375rem; color: #465b35; font-size: .8125rem; }
+.live-toolbar .live-feedback:not(:empty) { margin: .5rem 0 0; }
+.live-toolbar .audio-enable { min-height: 44px; color: #385331; font-size: .875rem; }
+.live-active .agent-hint { justify-content: flex-start; align-items: flex-start; min-height: 0; padding: .875rem .25rem 0; }
+.live-active .agent-hint > span { margin-top: .2rem; color: #587349; }
+.live-active .agent-hint p { line-height: 1.5; }
+.live-active .conversation-panel { min-height: 23rem; }
+.connecting-layout { grid-template-columns: minmax(0, 1fr); }
+.connecting-layout .ended-room { min-height: 16rem; }
+.connecting-layout .leave-button { margin-top: .75rem; }
+.modal-backdrop { grid-template-columns: minmax(0, 1fr); }
+.modal { width: min(100%, 27rem); }
+.modal form > input { color: var(--ink); }
+.modal form > input[aria-invalid="true"] { border-color: #9c5d48; }
+.modal .form-error { margin-top: .5rem; }
+.modal .join-error { padding: .625rem .75rem; border: 1px solid #e6c6b8; border-radius: 6px; background: #f9ede5; }
+.modal .join-error:focus { outline: 2px solid #9c5d48; outline-offset: 2px; }
+.modal .consent input { flex: none; width: 1.125rem; height: 1.125rem; margin-top: .23rem; accent-color: #365543; }
+.modal .another-invite { width: 100%; min-height: 44px; color: #465b35; }
+
+@media (min-width: 1260px) {
+  .live-active .room-heading { flex-direction: row; align-items: center; }
+  .live-active .participant-grid.trio { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 760px) {
+  .live-toolbar { position: sticky; inset-block-start: 0; z-index: 5; padding-block: .25rem; background: var(--paper); }
+  .live-active .conversation-panel { scroll-margin-top: 10rem; }
+  .live-toolbar .call-controls { gap: .375rem; }
+  .live-mic-status { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); }
+  .live-toolbar .leave-button { margin-inline-start: auto; }
+}
+@media (max-width: 500px) {
+  .live-active .person-card { height: 8.5rem; }
+  .live-active .orb-container, .live-active .acoustic-sculpture { width: 5.875rem; height: 5.875rem; }
+  .live-active .participant-grid.trio .agent-card { grid-column: 1 / -1; }
+  .live-toolbar .transcript-jump { width: 44px; padding: 0; justify-content: center; }
+  .live-toolbar .transcript-jump > span { display: none; }
+  .live-toolbar .leave-button { gap: .375rem; }
+  .modal-backdrop { padding: 1rem; }
+  .modal { max-height: calc(100dvh - 2rem); }
+}
+@media (max-width: 375px) {
+  .live-toolbar .stop-gather { width: 44px; justify-content: center; padding: 0; }
+  .live-toolbar .stop-gather > span { display: none; }
+  .live-toolbar .call-mic, .live-toolbar .leave-button { padding-inline: .625rem; }
+}
 @media (max-width: 600px) {
   .live-lobby { grid-template-columns: 1fr; }
   .live-lobby-art { min-height: 10rem; }
